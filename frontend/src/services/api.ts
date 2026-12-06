@@ -93,12 +93,24 @@ export const datacentersApi = {
       body: JSON.stringify({ name, description }),
     }),
 
+  update: (datacenterId: number, data: { name?: string; description?: string }) =>
+    apiRequest<Datacenter>(`/api/datacenters/${datacenterId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+
   getFolders: (datacenterId: number) =>
     apiRequest<Folder[]>(`/api/datacenters/${datacenterId}/folders`),
 
   createFolder: (datacenterId: number, name: string) =>
     apiRequest<Folder>(`/api/datacenters/${datacenterId}/folders`, {
       method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+
+  update: (folderId: number, name: string) =>
+    apiRequest<Folder>(`/api/folders/${folderId}`, {
+      method: 'PUT',
       body: JSON.stringify({ name }),
     }),
 
@@ -121,6 +133,12 @@ export const datacentersApi = {
   removeUser: (datacenterId: number, userId: number) =>
     apiRequest<void>(`/api/datacenters/${datacenterId}/users/${userId}`, {
       method: 'DELETE',
+    }),
+
+  updateUserPermission: (datacenterId: number, userId: number, permissionLevel: string) =>
+    apiRequest<DatacenterUser>(`/api/datacenters/${datacenterId}/users/${userId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ permissionLevel }),
     }),
 
   copyPermissions: (targetDatacenterId: number, sourceDatacenterId: number) =>
@@ -160,9 +178,21 @@ export const foldersApi = {
       body: JSON.stringify({ name }),
     }),
 
+  update: (folderId: number, name: string) =>
+    apiRequest<Folder>(`/api/folders/${folderId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ name }),
+    }),
+
   createDevice: (folderId: number, data: any) =>
     apiRequest<Device>(`/api/folders/${folderId}/devices`, {
       method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  update: (deviceId: number, data: any) =>
+    apiRequest<Device>(`/api/devices/${deviceId}`, {
+      method: 'PUT',
       body: JSON.stringify(data),
     }),
 
@@ -194,6 +224,12 @@ export const devicesApi = {
   createDevice: (folderId: number, data: any) =>
     apiRequest<Device>(`/api/folders/${folderId}/devices`, {
       method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  update: (deviceId: number, data: any) =>
+    apiRequest<Device>(`/api/devices/${deviceId}`, {
+      method: 'PUT',
       body: JSON.stringify(data),
     }),
 

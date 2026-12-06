@@ -276,4 +276,168 @@ class InfraVaultRbacIntegrationTest {
         mockMvc.perform(get("/api/audit?datacenterId=" + dcAId).header("Authorization", "Bearer " + dcaToken))
                 .andExpect(status().isOk());
     }
+
+    @Test
+    void datacenterUserAssignmentAndInlineUpdateWorkflow() throws Exception {
+        User superAdmin = createTestUser("sa_dcuser", "SUPER_ADMIN");
+        User operator = createTestUser("op_dcuser", "OPERATOR");
+        User viewer = createTestUser("vw_dcuser", "VIEWER");
+        User disabledUser = createTestUser("dis_dcuser", "OPERATOR");
+        disabledUser.setActive(false);
+        userRepository.save(disabledUser);
+
+        String saToken = loginAndGetToken(superAdmin.getUsername(), "TestPass!2026");
+        String opToken = loginAndGetToken(operator.getUsername(), "TestPass!2026");
+        String vwToken = loginAndGetToken(viewer.getUsername(), "TestPass!2026");
+
+        String suffix = UUID.randomUUID().toString().substring(0, 6);
+        MvcResult dcRes = mockMvc.perform(post("/api/datacenters")
+                        .header("Authorization", "Bearer " + saToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"dc-users-" + suffix + "\",\"description\":\"Access test\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        long dcId = objectMapper.readTree(dcRes.getResponse().getContentAsString()).get("id").asLong();
+        createdDcIds.add(dcId);
+
+        // Assign VIEWER with READ permission -> 200
+        mockMvc.perform(post("/api/datacenters/" + dcId + "/users")
+                        .header("Authorization", "Bearer " + saToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"userId\":" + viewer.getId() + ",\"permissionLevel\":\"READ\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.permissionLevel").value("READ"))
+                .andExpect(jsonPath("$.user.id").value(viewer.getId()));
+
+        // Duplicate assignment -> 409 Conflict
+        mockMvc.perform(post("/api/datacenters/" + dcId + "/users")
+                        .header("Authorization", "Bearer " + saToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"userId\":" + viewer.getId() + ",\"permissionLevel\":\"WRITE\"}"))
+                .andExpect(status().isConflict());
+
+        // Disabled user assignment -> 400 Bad Request
+        mockMvc.perform(post("/api/datacenters/" + dcId + "/users")
+                        .header("Authorization", "Bearer " + saToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"userId\":" + disabledUser.getId() + ",\"permissionLevel\":\"READ\"}"))
+                .andExpect(status().isBadRequest());
+
+        // Non-admin assigned user (VIEWER) cannot read or manage DC user list -> 403
+        mockMvc.perform(get("/api/datacenters/" + dcId + "/users")
+                        .header("Authorization", "Bearer " + vwToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/datacenters/" + dcId + "/users")
+                        .header("Authorization", "Bearer " + opToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"userId\":" + operator.getId() + ",\"permissionLevel\":\"WRITE\"}"))
+                .andExpect(status().isForbidden());
+
+        // Assign OPERATOR, then inline-update permission from READ -> WRITE -> 200
+        mockMvc.perform(post("/api/datacenters/" + dcId + "/users")
+                        .header("Authorization", "Bearer " + saToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"userId\":" + operator.getId() + ",\"permissionLevel\":\"READ\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(put("/api/datacenters/" + dcId + "/users/" + operator.getId())
+                        .header("Authorization", "Bearer " + saToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"permissionLevel\":\"WRITE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.permissionLevel").value("WRITE"))
+                .andExpect(jsonPath("$.user.id").value(operator.getId()));
+
+        // Remove assigned user -> 204 and confirm removal
+        mockMvc.perform(delete("/api/datacenters/" + dcId + "/users/" + viewer.getId())
+                        .header("Authorization", "Bearer " + saToken))
+                .andExpect(status().isNoContent());
+
+        MvcResult listRes = mockMvc.perform(get("/api/datacenters/" + dcId + "/users")
+                        .header("Authorization", "Bearer " + saToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode listJson = objectMapper.readTree(listRes.getResponse().getContentAsString());
+        assertEquals(2, listJson.size());
+        java.util.Set<Long> assignedIds = new java.util.HashSet<>();
+        for (JsonNode entry : listJson) {
+            assignedIds.add(entry.get("user").get("id").asLong());
+        }
+        assertTrue(assignedIds.contains(superAdmin.getId()));
+        assertTrue(assignedIds.contains(operator.getId()));
+        assertFalse(assignedIds.contains(viewer.getId()));
+    }
+
+    @Test
+    void createdAtPersistedAndPreservedAcrossRenameUpdates() throws Exception {
+        User superAdmin = createTestUser("sa_sort", "SUPER_ADMIN");
+        String saToken = loginAndGetToken(superAdmin.getUsername(), "TestPass!2026");
+        String suffix = UUID.randomUUID().toString().substring(0, 6);
+
+        MvcResult dcRes = mockMvc.perform(post("/api/datacenters")
+                        .header("Authorization", "Bearer " + saToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"dc-sort-" + suffix + "\",\"description\":\"Original desc\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.createdAt").isNotEmpty())
+                .andReturn();
+        JsonNode dcJson = objectMapper.readTree(dcRes.getResponse().getContentAsString());
+        long dcId = dcJson.get("id").asLong();
+        String dcCreatedAt = dcJson.get("createdAt").asText();
+        createdDcIds.add(dcId);
+
+        MvcResult folderRes = mockMvc.perform(post("/api/datacenters/" + dcId + "/folders")
+                        .header("Authorization", "Bearer " + saToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"rack-sort-" + suffix + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.createdAt").isNotEmpty())
+                .andReturn();
+        JsonNode folderJson = objectMapper.readTree(folderRes.getResponse().getContentAsString());
+        long folderId = folderJson.get("id").asLong();
+        String folderCreatedAt = folderJson.get("createdAt").asText();
+        createdFolderIds.add(folderId);
+
+        String devPayload = objectMapper.writeValueAsString(java.util.Map.of(
+                "hostname", "node-sort-" + suffix,
+                "model", "PowerEdge R750",
+                "idracPassword", "FakeIdracSecret!99"
+        ));
+        MvcResult devRes = mockMvc.perform(post("/api/folders/" + folderId + "/devices")
+                        .header("Authorization", "Bearer " + saToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(devPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.createdAt").isNotEmpty())
+                .andReturn();
+        JsonNode devJson = objectMapper.readTree(devRes.getResponse().getContentAsString());
+        long devId = devJson.get("id").asLong();
+        String devCreatedAt = devJson.get("createdAt").asText();
+        createdDeviceIds.add(devId);
+
+        // Rename DC, Folder, and Device and verify createdAt stays intact
+        mockMvc.perform(put("/api/datacenters/" + dcId)
+                        .header("Authorization", "Bearer " + saToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"dc-renamed-" + suffix + "\",\"description\":\"Updated desc\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("dc-renamed-" + suffix))
+                .andExpect(jsonPath("$.createdAt").value(dcCreatedAt));
+
+        mockMvc.perform(put("/api/folders/" + folderId)
+                        .header("Authorization", "Bearer " + saToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"rack-renamed-" + suffix + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("rack-renamed-" + suffix))
+                .andExpect(jsonPath("$.createdAt").value(folderCreatedAt));
+
+        mockMvc.perform(put("/api/devices/" + devId)
+                        .header("Authorization", "Bearer " + saToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"hostname\":\"node-renamed-" + suffix + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hostname").value("node-renamed-" + suffix))
+                .andExpect(jsonPath("$.createdAt").value(devCreatedAt));
+    }
 }

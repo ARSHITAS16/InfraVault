@@ -27,6 +27,28 @@ public class DeviceController {
         return ResponseEntity.ok(deviceService.getDevice(id, authentication.getName()));
     }
 
+    @PutMapping("/{id}")
+    public ResponseEntity<Device> updateDevice(@PathVariable Long id,
+                                               @RequestBody FolderController.CreateDeviceRequest request,
+                                               Authentication authentication) {
+        java.time.LocalDate supportDate = null;
+        if (request.getSupportEndDate() != null && !request.getSupportEndDate().isBlank()) {
+            supportDate = java.time.LocalDate.parse(request.getSupportEndDate());
+        }
+        return ResponseEntity.ok(deviceService.updateDevice(
+                id,
+                request.getHostname(),
+                request.getModel(),
+                request.getSerialNumber(),
+                request.getCapacity(),
+                request.getServiceTag(),
+                supportDate,
+                request.getConsolePort(),
+                request.getIdracConfigured(),
+                authentication.getName()
+        ));
+    }
+
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteDevice(@PathVariable Long id, Authentication authentication) {
         deviceService.deleteDevice(id, authentication.getName());

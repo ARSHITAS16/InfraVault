@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Copy, ShieldAlert, Check } from 'lucide-react';
 import { Datacenter } from '../types';
 import { datacentersApi } from '../services/api';
+import { sortItems } from '../utils/sorting';
 
 interface CopyPermissionsModalProps {
   targetDatacenter: Datacenter;
@@ -16,8 +17,9 @@ export const CopyPermissionsModal: React.FC<CopyPermissionsModalProps> = ({
   onClose,
   onSuccess,
 }) => {
-  const availableSources = allDatacenters.filter(
-    (dc) => dc.id !== targetDatacenter.id
+  const availableSources = sortItems(
+    allDatacenters.filter((dc) => dc.id !== targetDatacenter.id),
+    'name_asc'
   );
 
   const [selectedSourceId, setSelectedSourceId] = useState<number | ''>(

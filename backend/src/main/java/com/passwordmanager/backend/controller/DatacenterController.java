@@ -46,6 +46,19 @@ public class DatacenterController {
         return ResponseEntity.ok(datacenter);
     }
 
+    @PutMapping("/{id}")
+    public ResponseEntity<Datacenter> updateDatacenter(@PathVariable Long id,
+                                                       Authentication authentication,
+                                                       @RequestBody CreateDatacenterRequest request) {
+        Datacenter updated = datacenterService.updateDatacenter(
+                id,
+                request.getName(),
+                request.getDescription(),
+                authentication.getName()
+        );
+        return ResponseEntity.ok(updated);
+    }
+
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteDatacenter(@PathVariable Long id, Authentication authentication) {
         datacenterService.deleteDatacenter(id, authentication.getName());
@@ -63,11 +76,34 @@ public class DatacenterController {
     public ResponseEntity<?> addUser(@PathVariable Long id,
                                      @RequestBody AddUserRequest request,
                                      Authentication authentication) {
-        if (request.getUserId() == null || request.getPermissionLevel() == null) {
+        if (request.getUserId() == null || request.getPermissionLevel() == null || request.getPermissionLevel().isBlank()) {
             throw new IllegalArgumentException("userId and permissionLevel are required");
         }
-        PermissionLevel level = PermissionLevel.valueOf(request.getPermissionLevel().trim().toUpperCase());
+        PermissionLevel level;
+        try {
+            level = PermissionLevel.valueOf(request.getPermissionLevel().trim().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Invalid permission level: " + request.getPermissionLevel());
+        }
         DatacenterUser du = datacenterService.addUser(id, request.getUserId(), level, authentication.getName());
+        return ResponseEntity.ok(toDatacenterUserMap(du));
+    }
+
+    @PutMapping("/{id}/users/{userId}")
+    public ResponseEntity<?> updateUserPermission(@PathVariable Long id,
+                                                  @PathVariable Long userId,
+                                                  @RequestBody AddUserRequest request,
+                                                  Authentication authentication) {
+        if (request.getPermissionLevel() == null || request.getPermissionLevel().isBlank()) {
+            throw new IllegalArgumentException("permissionLevel is required");
+        }
+        PermissionLevel level;
+        try {
+            level = PermissionLevel.valueOf(request.getPermissionLevel().trim().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Invalid permission level: " + request.getPermissionLevel());
+        }
+        DatacenterUser du = datacenterService.updateUserPermission(id, userId, level, authentication.getName());
         return ResponseEntity.ok(toDatacenterUserMap(du));
     }
 

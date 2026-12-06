@@ -1,5 +1,11 @@
 export type UserRole = 'SUPER_ADMIN' | 'DC_ADMIN' | 'OPERATOR' | 'VIEWER';
 export type PermissionLevel = 'ADMIN' | 'WRITE' | 'READ';
+export type SortOption = 'name_asc' | 'name_desc' | 'created_desc' | 'created_asc';
+
+export interface SortPreferences {
+  dcSort: SortOption;
+  childSort: SortOption;
+}
 
 export interface User {
   id: number;
@@ -15,6 +21,7 @@ export interface Datacenter {
   name: string;
   location?: string;
   description?: string;
+  createdAt?: string;
 }
 
 export interface DatacenterUser {
@@ -28,6 +35,7 @@ export interface Folder {
   id: number;
   name: string;
   datacenter: Datacenter;
+  createdAt?: string;
 }
 
 export interface Device {
@@ -41,6 +49,7 @@ export interface Device {
   consolePort?: string;
   idracConfigured?: boolean;
   folder: Folder;
+  createdAt?: string;
 }
 
 export interface CredentialMasked {

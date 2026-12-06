@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Upload, FileSpreadsheet, Check, ShieldAlert, AlertTriangle } from 'lucide-react';
 import { Folder, ImportPreviewRow } from '../types';
 import { importApi } from '../services/api';
+import { sortItems } from '../utils/sorting';
 
 interface ExcelImportModalProps {
   folders: Folder[];
@@ -16,8 +17,13 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   onClose,
   onSuccess,
 }) => {
+  const sortedFolders = sortItems(
+    folders,
+    'name_asc',
+    (f) => `${f.datacenter?.name || ''} ${f.name}`
+  );
   const [selectedFolderId, setSelectedFolderId] = useState<number | ''>(
-    defaultFolderId || (folders.length > 0 ? folders[0].id : '')
+    defaultFolderId || (sortedFolders.length > 0 ? sortedFolders[0].id : '')
   );
   const [file, setFile] = useState<File | null>(null);
   const [previewRows, setPreviewRows] = useState<ImportPreviewRow[]>([]);
@@ -103,12 +109,12 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                   value={selectedFolderId}
                   onChange={(e) => setSelectedFolderId(Number(e.target.value))}
                 >
-                  {folders.length === 0 ? (
+                  {sortedFolders.length === 0 ? (
                     <option value="">No folders available in current DC</option>
                   ) : (
-                    folders.map((f) => (
+                    sortedFolders.map((f) => (
                       <option key={f.id} value={f.id}>
-                        {f.name} ({f.datacenter?.name || 'Folder'})
+                        {f.datacenter?.name ? `${f.datacenter.name} / ` : ''}{f.name}
                       </option>
                     ))
                   )}

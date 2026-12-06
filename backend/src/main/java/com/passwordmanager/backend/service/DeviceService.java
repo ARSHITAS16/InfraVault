@@ -145,6 +145,54 @@ public class DeviceService {
     }
 
     @Transactional
+    public Device updateDevice(Long deviceId,
+                               String hostname,
+                               String model,
+                               String serialNumber,
+                               String capacity,
+                               String serviceTag,
+                               LocalDate supportEndDate,
+                               String consolePort,
+                               Boolean idracConfigured,
+                               String username) {
+        Device device = deviceRepository.findById(deviceId)
+                .orElseThrow(() -> new IllegalArgumentException("Device not found"));
+
+        User user = getUser(username);
+        Long datacenterId = device.getFolder().getDatacenter().getId();
+
+        if (!datacenterService.hasWriteAccess(datacenterId, user.getId())) {
+            throw new SecurityException("Permission denied to update device in this datacenter");
+        }
+
+        if (hostname != null) {
+            if (hostname.isBlank()) {
+                throw new IllegalArgumentException("Hostname is required");
+            }
+            String trimmedHostname = hostname.trim();
+            if (!trimmedHostname.equals(device.getHostname())
+                    && deviceRepository.existsByHostnameAndFolderId(trimmedHostname, device.getFolder().getId())) {
+                throw new IllegalArgumentException("Device with hostname '" + trimmedHostname + "' already exists in this folder");
+            }
+            device.setHostname(trimmedHostname);
+        }
+
+        if (model != null) device.setModel(model);
+        if (serialNumber != null) device.setSerialNumber(serialNumber);
+        if (capacity != null) device.setCapacity(capacity);
+        if (serviceTag != null) device.setServiceTag(serviceTag);
+        if (supportEndDate != null) device.setSupportEndDate(supportEndDate);
+        if (consolePort != null) device.setConsolePort(consolePort);
+        if (idracConfigured != null) device.setIdracConfigured(idracConfigured);
+
+        Device saved = deviceRepository.save(device);
+        auditService.log(user.getId(), user.getUsername(), "UPDATE_DEVICE", "DEVICE", saved.getId(), datacenterId,
+                "Updated device: " + saved.getHostname());
+
+        return saved;
+    }
+
+    @Transactional
     public void deleteDevice(Long deviceId, String username) {
         Device device = deviceRepository.findById(deviceId)
                 .orElseThrow(() -> new IllegalArgumentException("Device not found"));

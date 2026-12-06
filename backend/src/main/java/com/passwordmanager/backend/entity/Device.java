@@ -1,7 +1,9 @@
 package com.passwordmanager.backend.entity;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
+import java.time.Instant;
 import java.time.LocalDate;
 
 @Entity
@@ -39,6 +41,10 @@ public class Device {
     @JoinColumn(name = "folder_id", nullable = false)
     private Folder folder;
 
+    @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", timezone = "UTC")
+    @Column(name = "created_at", updatable = false)
+    private Instant createdAt;
+
     public Device() {
     }
 
@@ -55,6 +61,13 @@ public class Device {
         this.serviceTag = serviceTag;
         this.supportEndDate = supportEndDate;
         this.folder = folder;
+    }
+
+    @PrePersist
+    protected void onCreate() {
+        if (this.createdAt == null) {
+            this.createdAt = Instant.now();
+        }
     }
 
     public Long getId() {
@@ -131,5 +144,13 @@ public class Device {
 
     public void setFolder(Folder folder) {
         this.folder = folder;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public void setCreatedAt(Instant createdAt) {
+        this.createdAt = createdAt;
     }
 }

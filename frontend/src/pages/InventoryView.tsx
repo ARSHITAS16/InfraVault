@@ -12,11 +12,15 @@ import {
   ShieldAlert,
   FileSpreadsheet,
   Key,
+  Edit3,
+  Check,
+  ArrowUpDown,
 } from 'lucide-react';
-import { Datacenter, Folder as FolderType, Device, CredentialMasked } from '../types';
+import { Datacenter, Folder as FolderType, Device, CredentialMasked, SortOption } from '../types';
 import { SidebarTree, TreeDataNode } from '../components/SidebarTree';
 import { CredentialField } from '../components/CredentialField';
-import { devicesApi, credentialsApi } from '../services/api';
+import { datacentersApi, foldersApi, devicesApi, credentialsApi } from '../services/api';
+import { SORT_OPTIONS } from '../utils/sorting';
 
 interface InventoryViewProps {
   treeData: TreeDataNode[];
@@ -24,6 +28,12 @@ interface InventoryViewProps {
   allDatacenters: Datacenter[];
   allFolders: FolderType[];
   userRole: string;
+  dcSort: SortOption;
+  childSort: SortOption;
+  onDcSortChange: (sort: SortOption) => void;
+  onChildSortChange: (sort: SortOption) => void;
+  onResetSort: () => void;
+  onRefreshInventory: () => void;
   onSelectNode: (node: TreeDataNode) => void;
   onAddFolder: (dcId: number) => void;
   onAddDevice: (folderId: number) => void;
@@ -37,6 +47,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   treeData,
   selectedNode,
   userRole,
+  dcSort,
+  childSort,
+  onDcSortChange,
+  onChildSortChange,
+  onResetSort,
+  onRefreshInventory,
   onSelectNode,
   onAddFolder,
   onAddDevice,
@@ -57,9 +73,19 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [newSecretUser, setNewSecretUser] = useState('root');
   const [newSecretPass, setNewSecretPass] = useState('');
   const [savingSecret, setSavingSecret] = useState(false);
+  const [secretMessage, setSecretMessage] = useState('');
+  const [secretError, setSecretError] = useState('');
+
+  // Inline Rename / Edit selected object
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
+  const [renameDesc, setRenameDesc] = useState('');
+  const [savingRename, setSavingRename] = useState(false);
+  const [renameError, setRenameError] = useState('');
 
   const canWrite = userRole !== 'VIEWER';
   const canManageDcUsers = userRole === 'SUPER_ADMIN' || userRole === 'DC_ADMIN';
+  const childSortLabel = SORT_OPTIONS.find((o) => o.value === childSort)?.label || 'Name: A–Z';
 
   const loadDeviceDetails = useCallback(() => {
     if (selectedNode && selectedNode.type === 'device') {
@@ -91,27 +117,72 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     }
     loadDeviceDetails();
     setShowAddSecret(false);
+    setSecretMessage('');
+    setSecretError('');
+    setIsRenaming(false);
+    setRenameError('');
   }, [selectedNode, loadDeviceDetails]);
+
+  const handleOpenRename = () => {
+    if (!selectedNode) return;
+    setRenameValue(selectedNode.name);
+    setRenameDesc(selectedNode.description || '');
+    setRenameError('');
+    setIsRenaming(true);
+  };
+
+  const handleSaveRename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedNode || !renameValue.trim()) return;
+
+    try {
+      setSavingRename(true);
+      setRenameError('');
+      if (selectedNode.type === 'datacenter') {
+        await datacentersApi.update(selectedNode.numericId, {
+          name: renameValue.trim(),
+          description: renameDesc.trim(),
+        });
+      } else if (selectedNode.type === 'folder') {
+        await foldersApi.update(selectedNode.numericId, renameValue.trim());
+      } else if (selectedNode.type === 'device') {
+        await devicesApi.update(selectedNode.numericId, { hostname: renameValue.trim() });
+      }
+      setIsRenaming(false);
+      onRefreshInventory();
+    } catch (err: any) {
+      setRenameError(err.message || `Failed to rename ${selectedNode.type}`);
+    } finally {
+      setSavingRename(false);
+    }
+  };
 
   const handleAddSecretSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newSecretType.trim() || !selectedNode || selectedNode.type !== 'device') return;
+    if (!newSecretType.trim() || !newSecretPass.trim() || !selectedNode || selectedNode.type !== 'device') {
+      setSecretError('Secret type and password are required.');
+      return;
+    }
 
     try {
       setSavingSecret(true);
+      setSecretError('');
+      setSecretMessage('');
       await credentialsApi.create(
         selectedNode.numericId,
         newSecretType.trim(),
         newSecretUser.trim() || 'root',
         newSecretPass
       );
+      const createdType = newSecretType.trim().toUpperCase();
       setNewSecretType('');
       setNewSecretUser('root');
       setNewSecretPass('');
       setShowAddSecret(false);
+      setSecretMessage(`Encrypted credential "${createdType}" saved successfully.`);
       loadDeviceDetails();
     } catch (err: any) {
-      alert(err.message || 'Failed to add encrypted secret');
+      setSecretError(err.message || 'Failed to add encrypted secret');
     } finally {
       setSavingSecret(false);
     }
@@ -124,6 +195,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           treeData={treeData}
           selectedNodeId={null}
           userRole={userRole}
+          dcSort={dcSort}
+          childSort={childSort}
+          onDcSortChange={onDcSortChange}
+          onChildSortChange={onChildSortChange}
+          onResetSort={onResetSort}
           onSelectNode={onSelectNode}
           onAddFolder={onAddFolder}
           onAddDevice={onAddDevice}
@@ -142,12 +218,19 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     );
   }
 
+  const canRenameSelected = selectedNode.type === 'datacenter' ? canManageDcUsers : canWrite;
+
   return (
     <div className="infravault-split-layout">
       <SidebarTree
         treeData={treeData}
         selectedNodeId={selectedNode.id}
         userRole={userRole}
+        dcSort={dcSort}
+        childSort={childSort}
+        onDcSortChange={onDcSortChange}
+        onChildSortChange={onChildSortChange}
+        onResetSort={onResetSort}
         onSelectNode={onSelectNode}
         onAddFolder={onAddFolder}
         onAddDevice={onAddDevice}
@@ -176,13 +259,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             {selectedNode.type === 'datacenter' && (
               <>
                 {canWrite && (
-                  <button className="btn btn-secondary btn-sm" onClick={() => onAddFolder(selectedNode.numericId)}>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => onAddFolder(selectedNode.numericId)}>
                     <Plus size={15} /> <span>New Folder</span>
                   </button>
                 )}
                 {canManageDcUsers && (
-                  <button className="btn btn-secondary btn-sm" onClick={() => onManageUsers(selectedNode.numericId)}>
-                    <Users size={15} /> <span>User Access & Copy Permissions</span>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => onManageUsers(selectedNode.numericId)}>
+                    <Users size={15} /> <span>User Access &amp; Copy Permissions</span>
                   </button>
                 )}
               </>
@@ -190,17 +273,23 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
             {selectedNode.type === 'folder' && canWrite && (
               <>
-                <button className="btn btn-primary btn-sm" onClick={() => onAddDevice(selectedNode.numericId)}>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => onAddDevice(selectedNode.numericId)}>
                   <Plus size={15} /> <span>Add Host</span>
                 </button>
-                <button className="btn btn-secondary btn-sm" onClick={() => onOpenImport(selectedNode.numericId)}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => onOpenImport(selectedNode.numericId)}>
                   <Upload size={15} /> <span>Bulk Excel Import</span>
                 </button>
               </>
             )}
 
+            {canRenameSelected && (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={handleOpenRename}>
+                <Edit3 size={15} /> <span>Rename</span>
+              </button>
+            )}
+
             {(selectedNode.type === 'datacenter' ? canManageDcUsers : canWrite) && (
-              <button className="btn btn-danger-outline btn-sm" onClick={() => onDeleteNode(selectedNode)}>
+              <button type="button" className="btn btn-danger-outline btn-sm" onClick={() => onDeleteNode(selectedNode)}>
                 <Trash2 size={15} /> <span>Delete {selectedNode.type}</span>
               </button>
             )}
@@ -210,23 +299,26 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         {/* Tab Navigation */}
         <div className="infravault-tabs">
           <button
+            type="button"
             className={`infravault-tab ${activeTab === 'summary' ? 'active' : ''}`}
             onClick={() => setActiveTab('summary')}
           >
-            Summary & Specifications
+            Summary &amp; Specifications
           </button>
 
           {selectedNode.type === 'device' && (
             <button
+              type="button"
               className={`infravault-tab ${activeTab === 'credentials' ? 'active' : ''}`}
               onClick={() => setActiveTab('credentials')}
             >
-              Encrypted Passwords & Secrets ({credentials.length})
+              Encrypted Passwords &amp; Secrets ({credentials.length})
             </button>
           )}
 
           {selectedNode.type === 'datacenter' && canManageDcUsers && (
             <button
+              type="button"
               className="infravault-tab"
               onClick={() => onManageUsers(selectedNode.numericId)}
             >
@@ -237,12 +329,71 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
         {/* Tab Contents */}
         <div className="panel-tab-body">
+          {isRenaming && (
+            <form onSubmit={handleSaveRename} className="inline-edit-card">
+              <div className="flex-between">
+                <strong style={{ fontSize: '13px', color: 'var(--primary)' }}>
+                  Rename {selectedNode.type.toUpperCase()}
+                </strong>
+              </div>
+              {renameError && (
+                <div className="alert alert-danger">
+                  <ShieldAlert size={15} />
+                  <span>{renameError}</span>
+                </div>
+              )}
+              <div className={selectedNode.type === 'datacenter' ? 'grid-2' : ''}>
+                <div className="form-group mb-0">
+                  <label className="form-label">
+                    {selectedNode.type === 'device' ? 'Hostname:*' : 'Name:*'}
+                  </label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    value={renameValue}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    required
+                    autoFocus
+                  />
+                </div>
+                {selectedNode.type === 'datacenter' && (
+                  <div className="form-group mb-0">
+                    <label className="form-label">Description:</label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      value={renameDesc}
+                      onChange={(e) => setRenameDesc(e.target.value)}
+                    />
+                  </div>
+                )}
+              </div>
+              <div className="credential-form-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setIsRenaming(false)}
+                  disabled={savingRename}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-sm"
+                  disabled={savingRename || !renameValue.trim()}
+                >
+                  {savingRename ? <span className="spinner"></span> : <><Check size={14} /> <span>Save</span></>}
+                </button>
+              </div>
+            </form>
+          )}
+
           {(activeTab === 'summary' || selectedNode.type !== 'device') && (
             <div className="summary-tab-content">
               {selectedNode.type === 'datacenter' && (
                 <div className="datacenter-detail-card">
                   <h4>Datacenter Metadata</h4>
-                  <div className="grid-2 mt-3 mb-4">
+                  <div className="grid-2">
                     <div className="info-row">
                       <span className="info-label">Name:</span>
                       <span className="info-val">{selectedNode.name}</span>
@@ -255,16 +406,45 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       <span className="info-label">Child Folders:</span>
                       <span className="info-val">{selectedNode.children?.length || 0} Folders</span>
                     </div>
+                    <div className="info-row">
+                      <span className="info-label">Created At:</span>
+                      <span className="info-val">
+                        {selectedNode.createdAt
+                          ? new Date(selectedNode.createdAt).toLocaleString()
+                          : 'Legacy record (not recorded)'}
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="mt-4">
-                    <div className="flex-between mb-2">
-                      <span className="font-weight-bold">Child Folders in {selectedNode.name}</span>
-                      {canWrite && (
-                        <button className="btn btn-primary btn-sm" onClick={() => onAddFolder(selectedNode.numericId)}>
-                          <Plus size={14} /> Add Folder
-                        </button>
-                      )}
+                  <div className="mt-3">
+                    <div className="flex-between mb-3" style={{ flexWrap: 'wrap' }}>
+                      <div className="flex-align gap-2">
+                        <span className="font-weight-bold">Child Folders in {selectedNode.name}</span>
+                        <span className="badge badge-secondary">
+                          <ArrowUpDown size={11} />
+                          <span>Sorted: {childSortLabel}</span>
+                        </span>
+                      </div>
+                      <div className="flex-align gap-2">
+                        <select
+                          aria-label="Child folders sort order"
+                          className="sort-select"
+                          style={{ width: 'auto' }}
+                          value={childSort}
+                          onChange={(e) => onChildSortChange(e.target.value as SortOption)}
+                        >
+                          {SORT_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        {canWrite && (
+                          <button type="button" className="btn btn-primary btn-sm" onClick={() => onAddFolder(selectedNode.numericId)}>
+                            <Plus size={14} /> Add Folder
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="table-responsive">
@@ -293,7 +473,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                                 </td>
                                 <td>{fNode.children?.length || 0} Hosts</td>
                                 <td>
-                                  <button className="btn btn-secondary btn-sm" onClick={() => onSelectNode(fNode)}>
+                                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => onSelectNode(fNode)}>
                                     View Folder
                                   </button>
                                 </td>
@@ -309,21 +489,38 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
               {selectedNode.type === 'folder' && (
                 <div className="folder-detail-card">
-                  <div className="flex-between mb-3">
+                  <div className="flex-between mb-2" style={{ flexWrap: 'wrap' }}>
                     <div>
                       <h4>Folder Infrastructure Hosts</h4>
-                      <p className="text-muted">Managed hosts inside folder <strong>{selectedNode.name}</strong></p>
+                      <p className="text-muted">
+                        Managed hosts inside folder <strong>{selectedNode.name}</strong> · Sorted by <strong>{childSortLabel}</strong>
+                      </p>
                     </div>
-                    {canWrite && (
-                      <div className="flex-align gap-2">
-                        <button className="btn btn-primary btn-sm" onClick={() => onAddDevice(selectedNode.numericId)}>
-                          <Plus size={14} /> Add Host
-                        </button>
-                        <button className="btn btn-secondary btn-sm" onClick={() => onOpenImport(selectedNode.numericId)}>
-                          <FileSpreadsheet size={14} /> Import Excel
-                        </button>
-                      </div>
-                    )}
+                    <div className="flex-align gap-2" style={{ flexWrap: 'wrap' }}>
+                      <select
+                        aria-label="Folder hosts sort order"
+                        className="sort-select"
+                        style={{ width: 'auto' }}
+                        value={childSort}
+                        onChange={(e) => onChildSortChange(e.target.value as SortOption)}
+                      >
+                        {SORT_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      {canWrite && (
+                        <>
+                          <button type="button" className="btn btn-primary btn-sm" onClick={() => onAddDevice(selectedNode.numericId)}>
+                            <Plus size={14} /> Add Host
+                          </button>
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => onOpenImport(selectedNode.numericId)}>
+                            <FileSpreadsheet size={14} /> Import Excel
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
 
                   <div className="table-responsive">
@@ -372,8 +569,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                                 </td>
                                 <td>{dev?.consolePort || '-'}</td>
                                 <td>
-                                  <button className="btn btn-secondary btn-sm" onClick={() => onSelectNode(dNode)}>
-                                    View Details & Secrets
+                                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => onSelectNode(dNode)}>
+                                    View Details &amp; Secrets
                                   </button>
                                 </td>
                               </tr>
@@ -388,12 +585,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
               {selectedNode.type === 'device' && (
                 <div className="device-spec-card">
-                  <h4>Hardware & Storage Specifications</h4>
+                  <h4>Hardware &amp; Storage Specifications</h4>
                   {(() => {
                     const dev = selectedNode.rawObject as Device;
                     return (
                       <>
-                        <div className="grid-2 mt-3">
+                        <div className="grid-2">
                           <div className="info-row">
                             <span className="info-label">Hostname:</span>
                             <span className="info-val">{dev?.hostname || selectedNode.name}</span>
@@ -429,8 +626,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         </div>
 
                         {customFields.length > 0 && (
-                          <div className="mt-4">
-                            <h4 style={{ fontSize: '14px', marginBottom: '10px' }}>Custom Attributes</h4>
+                          <div className="mt-2">
+                            <h4 style={{ fontSize: '14px', marginBottom: '12px' }}>Custom Attributes</h4>
                             <div className="grid-2">
                               {customFields.map((cf) => (
                                 <div key={cf.id} className="info-row">
@@ -451,40 +648,63 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
           {activeTab === 'credentials' && selectedNode.type === 'device' && (
             <div className="credentials-tab-content">
-              <div className="flex-between mb-3">
-                <div className="alert alert-warning m-0 flex-align flex-1 mr-3">
-                  <ShieldCheck size={18} className="mr-2" />
+              <div className="credentials-toolbar">
+                <div className="alert alert-warning flex-1">
+                  <ShieldCheck size={18} style={{ flexShrink: 0 }} />
                   <span>
                     All credentials below are encrypted with <strong>AES-256-GCM</strong>. Plaintext passwords are revealed temporarily and logged to the security audit trail.
                   </span>
                 </div>
                 {canWrite && (
                   <button
-                    className="btn btn-primary btn-sm"
-                    onClick={() => setShowAddSecret(!showAddSecret)}
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      setShowAddSecret(!showAddSecret);
+                      setSecretError('');
+                    }}
                     style={{ whiteSpace: 'nowrap' }}
                   >
-                    <Plus size={14} /> Add Secret Field
+                    <Plus size={15} /> <span>{showAddSecret ? 'Close Secret Form' : 'Add Secret Field'}</span>
                   </button>
                 )}
               </div>
 
+              {secretMessage && (
+                <div className="alert alert-success">
+                  <Check size={16} />
+                  <span>{secretMessage}</span>
+                </div>
+              )}
+
               {credsError && (
-                <div className="alert alert-danger mb-3">
+                <div className="alert alert-danger">
                   <ShieldAlert size={16} />
                   <span>{credsError}</span>
                 </div>
               )}
 
               {showAddSecret && canWrite && (
-                <form onSubmit={handleAddSecretSubmit} className="card p-3 mb-4" style={{ backgroundColor: '#0b1120', border: '1px solid var(--primary)' }}>
-                  <h4 style={{ fontSize: '13px', color: 'var(--primary)', marginBottom: '10px' }}>
-                    Add New Encrypted Secret Field
-                  </h4>
-                  <div className="grid-3 mb-3">
-                    <div className="form-group" style={{ marginBottom: 0 }}>
-                      <label className="form-label">Secret Type / Label:*</label>
+                <form onSubmit={handleAddSecretSubmit} className="credential-create-card">
+                  <div className="credential-create-header">
+                    <h4 className="credential-create-title">
+                      <Key size={15} />
+                      <span>Add New Encrypted Secret Field</span>
+                    </h4>
+                  </div>
+
+                  {secretError && (
+                    <div className="alert alert-danger">
+                      <ShieldAlert size={15} />
+                      <span>{secretError}</span>
+                    </div>
+                  )}
+
+                  <div className="credential-create-grid">
+                    <div className="form-group">
+                      <label className="form-label" htmlFor="newSecretTypeInput">Secret Type / Label:*</label>
                       <input
+                        id="newSecretTypeInput"
                         type="text"
                         className="form-control"
                         placeholder="e.g. vCenter Service, VM Cleaner, Custom API"
@@ -494,9 +714,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       />
                     </div>
 
-                    <div className="form-group" style={{ marginBottom: 0 }}>
-                      <label className="form-label">Username:</label>
+                    <div className="form-group">
+                      <label className="form-label" htmlFor="newSecretUserInput">Username:</label>
                       <input
+                        id="newSecretUserInput"
                         type="text"
                         className="form-control"
                         placeholder="e.g. root or sysadmin"
@@ -505,9 +726,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       />
                     </div>
 
-                    <div className="form-group" style={{ marginBottom: 0 }}>
-                      <label className="form-label">Password / Secret:*</label>
+                    <div className="form-group">
+                      <label className="form-label" htmlFor="newSecretPassInput">Password / Secret:*</label>
                       <input
+                        id="newSecretPassInput"
                         type="password"
                         className="form-control"
                         placeholder="Enter plaintext secret"
@@ -518,12 +740,23 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex-align gap-2 justify-content-end">
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowAddSecret(false)}>
+                  <div className="credential-form-actions">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        setShowAddSecret(false);
+                        setSecretError('');
+                      }}
+                    >
                       Cancel
                     </button>
-                    <button type="submit" className="btn btn-primary btn-sm" disabled={savingSecret || !newSecretType.trim()}>
-                      {savingSecret ? <span className="spinner"></span> : <><Key size={14} /> Save Secret</>}
+                    <button
+                      type="submit"
+                      className="btn btn-primary btn-sm"
+                      disabled={savingSecret || !newSecretType.trim() || !newSecretPass.trim()}
+                    >
+                      {savingSecret ? <span className="spinner"></span> : <><Key size={14} /> <span>Save Secret</span></>}
                     </button>
                   </div>
                 </form>
@@ -531,40 +764,45 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
               {loadingCreds ? (
                 <div className="text-center py-4"><span className="spinner"></span> Loading secrets...</div>
-              ) : credentials.length === 0 ? (
-                <div className="alert alert-info">No credentials recorded for this host.</div>
               ) : (
                 <div className="credentials-grid">
-                  {credentials.map((cred) => (
-                    <CredentialField
-                      key={cred.id}
-                      credentialId={cred.id}
-                      type={cred.type}
-                      username={cred.username}
-                      datacenterId={selectedNode.datacenterId}
-                      canEdit={canWrite}
-                      onDeleted={loadDeviceDetails}
-                    />
-                  ))}
+                  {credentials.length === 0 ? (
+                    <div className="alert alert-info" style={{ gridColumn: '1 / -1' }}>
+                      No credentials recorded for this host yet.
+                    </div>
+                  ) : (
+                    credentials.map((cred) => (
+                      <CredentialField
+                        key={cred.id}
+                        credentialId={cred.id}
+                        type={cred.type}
+                        username={cred.username}
+                        datacenterId={selectedNode.datacenterId}
+                        canEdit={canWrite}
+                        onDeleted={loadDeviceDetails}
+                      />
+                    ))
+                  )}
 
                   {canWrite && (
                     <div
-                      className="credential-row-card"
-                      style={{
-                        border: '2px dashed var(--primary)',
-                        backgroundColor: 'rgba(2, 132, 199, 0.08)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        minHeight: '140px',
-                        cursor: 'pointer',
-                        borderRadius: 'var(--radius-md)',
+                      role="button"
+                      tabIndex={0}
+                      className="credential-add-card"
+                      onClick={() => {
+                        setShowAddSecret(true);
+                        setSecretError('');
                       }}
-                      onClick={() => setShowAddSecret(true)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setShowAddSecret(true);
+                          setSecretError('');
+                        }
+                      }}
                     >
                       <Plus size={24} color="var(--primary)" />
-                      <span style={{ fontWeight: 700, color: 'var(--primary)', marginTop: '8px', fontSize: '13px' }}>
+                      <span style={{ fontWeight: 700, color: 'var(--primary)', fontSize: '13px' }}>
                         + Add Credential Field
                       </span>
                       <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>

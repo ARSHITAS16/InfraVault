@@ -79,6 +79,35 @@ public class FolderService {
     }
 
     @Transactional
+    public Folder updateFolder(Long folderId, String name, String username) {
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("Folder name is required");
+        }
+
+        Folder folder = folderRepository.findById(folderId)
+                .orElseThrow(() -> new IllegalArgumentException("Folder not found"));
+
+        User user = getUser(username);
+        Long datacenterId = folder.getDatacenter().getId();
+
+        if (!datacenterService.hasWriteAccess(datacenterId, user.getId())) {
+            throw new SecurityException("Permission denied to rename folder in this datacenter");
+        }
+
+        String trimmedName = name.trim();
+        if (!trimmedName.equals(folder.getName()) && folderRepository.existsByNameAndDatacenterId(trimmedName, datacenterId)) {
+            throw new IllegalArgumentException("Folder with name '" + trimmedName + "' already exists in this datacenter");
+        }
+
+        folder.setName(trimmedName);
+        Folder saved = folderRepository.save(folder);
+
+        auditService.log(user.getId(), user.getUsername(), "UPDATE_FOLDER", "FOLDER", saved.getId(), datacenterId, "Renamed folder to: " + saved.getName());
+
+        return saved;
+    }
+
+    @Transactional
     public void deleteFolder(Long folderId, String username, boolean force) {
         Folder folder = folderRepository.findById(folderId)
                 .orElseThrow(() -> new IllegalArgumentException("Folder not found"));

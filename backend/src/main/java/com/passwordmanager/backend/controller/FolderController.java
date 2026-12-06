@@ -25,6 +25,13 @@ public class FolderController {
         this.deviceService = deviceService;
     }
 
+    @PutMapping("/{id}")
+    public ResponseEntity<?> updateFolder(@PathVariable Long id,
+                                          @RequestBody Map<String, String> body,
+                                          Authentication authentication) {
+        return ResponseEntity.ok(folderService.updateFolder(id, body.get("name"), authentication.getName()));
+    }
+
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteFolder(@PathVariable Long id,
                                              @RequestParam(defaultValue = "false") boolean force,

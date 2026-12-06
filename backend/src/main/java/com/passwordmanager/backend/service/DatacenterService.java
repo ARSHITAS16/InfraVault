@@ -95,6 +95,38 @@ public class DatacenterService {
     }
 
     @Transactional
+    public Datacenter updateDatacenter(Long datacenterId, String name, String description, String actorUsername) {
+        User actor = getUser(actorUsername);
+        Datacenter datacenter = getDatacenter(datacenterId);
+
+        if (!hasAdminAccess(datacenterId, actor.getId())) {
+            throw new SecurityException("Permission denied: Admin access required to update datacenter");
+        }
+
+        if (name != null) {
+            if (name.isBlank()) {
+                throw new IllegalArgumentException("Datacenter name is required");
+            }
+            String trimmedName = name.trim();
+            if (!trimmedName.equals(datacenter.getName()) && datacenterRepository.existsByName(trimmedName)) {
+                throw new IllegalArgumentException("Datacenter with name '" + trimmedName + "' already exists");
+            }
+            datacenter.setName(trimmedName);
+        }
+
+        if (description != null) {
+            datacenter.setDescription(description.trim());
+        }
+
+        Datacenter saved = datacenterRepository.save(datacenter);
+
+        auditService.log(actor.getId(), actor.getUsername(), "UPDATE_DATACENTER", "DATACENTER",
+                saved.getId(), saved.getId(), "Updated datacenter: " + saved.getName());
+
+        return saved;
+    }
+
+    @Transactional
     public void deleteDatacenter(Long datacenterId, String username) {
         Datacenter datacenter = getDatacenter(datacenterId);
         User user = getUser(username);
@@ -121,8 +153,8 @@ public class DatacenterService {
     public List<DatacenterUser> getUsers(Long datacenterId, String actorUsername) {
         getDatacenter(datacenterId);
         User actor = getUser(actorUsername);
-        if (!hasAdminAccess(datacenterId, actor.getId()) && !hasAccess(datacenterId, actor.getId())) {
-            throw new SecurityException("Permission denied to view users for this datacenter");
+        if (!hasAdminAccess(datacenterId, actor.getId())) {
+            throw new SecurityException("Permission denied: Admin access required to view datacenter user assignments");
         }
         return datacenterUserRepository.findByDatacenterId(datacenterId);
     }
@@ -134,11 +166,51 @@ public class DatacenterService {
             throw new SecurityException("Permission denied: Admin access required to manage datacenter users");
         }
 
-        DatacenterUser saved = upsertDatacenterUser(datacenterId, userId, permissionLevel);
+        Datacenter datacenter = getDatacenter(datacenterId);
+        User targetUser = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+
+        if (!targetUser.isActive()) {
+            throw new IllegalArgumentException("Cannot assign disabled user '" + targetUser.getUsername() + "'");
+        }
+
+        if (permissionLevel == null) {
+            throw new IllegalArgumentException("Permission level is required");
+        }
+
+        if (datacenterUserRepository.existsByDatacenterIdAndUserId(datacenterId, userId)) {
+            throw new IllegalStateException("User '" + targetUser.getUsername() + "' is already assigned to this datacenter");
+        }
+
+        DatacenterUser saved = datacenterUserRepository.save(new DatacenterUser(datacenter, targetUser, permissionLevel));
 
         auditService.log(actor.getId(), actor.getUsername(), "ASSIGN_DC_USER", "DATACENTER",
                 datacenterId, datacenterId,
-                "Assigned user '" + saved.getUser().getUsername() + "' with " + permissionLevel + " permission");
+                "Assigned user '" + targetUser.getUsername() + "' with " + permissionLevel + " permission");
+
+        return saved;
+    }
+
+    @Transactional
+    public DatacenterUser updateUserPermission(Long datacenterId, Long userId, PermissionLevel permissionLevel, String actorUsername) {
+        User actor = getUser(actorUsername);
+        if (!hasAdminAccess(datacenterId, actor.getId())) {
+            throw new SecurityException("Permission denied: Admin access required to update datacenter permissions");
+        }
+        if (permissionLevel == null) {
+            throw new IllegalArgumentException("Permission level is required");
+        }
+
+        DatacenterUser existing = datacenterUserRepository
+                .findByDatacenterIdAndUserId(datacenterId, userId)
+                .orElseThrow(() -> new IllegalArgumentException("User is not assigned to this datacenter"));
+
+        existing.setPermissionLevel(permissionLevel);
+        DatacenterUser saved = datacenterUserRepository.save(existing);
+
+        auditService.log(actor.getId(), actor.getUsername(), "UPDATE_DC_USER", "DATACENTER",
+                datacenterId, datacenterId,
+                "Updated permission for user '" + saved.getUser().getUsername() + "' to " + permissionLevel);
 
         return saved;
     }

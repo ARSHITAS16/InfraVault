@@ -83,7 +83,7 @@ export const CredentialField: React.FC<CredentialFieldProps> = ({
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPassword) return;
+    if (!newPassword.trim()) return;
 
     try {
       setSavingEdit(true);
@@ -119,8 +119,8 @@ export const CredentialField: React.FC<CredentialFieldProps> = ({
 
   return (
     <div className="credential-row-card">
-      <div className="cred-type-badge flex-between">
-        <div className="flex-align gap-1">
+      <div className="cred-type-badge">
+        <div className="flex-align gap-2">
           <Lock size={14} />
           <span>{type}</span>
         </div>
@@ -138,11 +138,11 @@ export const CredentialField: React.FC<CredentialFieldProps> = ({
         </div>
 
         {isEditing ? (
-          <form onSubmit={handleSaveEdit} className="mt-2 p-2" style={{ backgroundColor: '#0f172a', borderRadius: '6px', border: '1px solid var(--primary)' }}>
-            <label className="form-label mb-1" style={{ fontSize: '11px', color: 'var(--primary)' }}>
+          <form onSubmit={handleSaveEdit} className="credential-edit-box">
+            <label className="form-label" style={{ color: 'var(--primary)', margin: 0 }}>
               New Encrypted Password:
             </label>
-            <div className="flex-align gap-2">
+            <div className="credential-edit-controls">
               <input
                 type="password"
                 className="form-control form-control-sm"
@@ -155,7 +155,7 @@ export const CredentialField: React.FC<CredentialFieldProps> = ({
               <button
                 type="submit"
                 className="btn btn-primary btn-sm"
-                disabled={savingEdit || !newPassword}
+                disabled={savingEdit || !newPassword.trim()}
                 style={{ whiteSpace: 'nowrap' }}
               >
                 {savingEdit ? <span className="spinner"></span> : 'Save'}
@@ -186,7 +186,7 @@ export const CredentialField: React.FC<CredentialFieldProps> = ({
         )}
       </div>
 
-      <div className="cred-actions" style={{ gap: '6px' }}>
+      <div className="cred-actions">
         {revealed && (
           <>
             <span className="timer-badge">{timeLeft}s remaining</span>
@@ -250,7 +250,7 @@ export const CredentialField: React.FC<CredentialFieldProps> = ({
       </div>
 
       {error && (
-        <div className="cred-error mt-2">
+        <div className="cred-error">
           <ShieldAlert size={14} />
           <span>{error}</span>
         </div>

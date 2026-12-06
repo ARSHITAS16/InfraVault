@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import './App.css';
-import { Datacenter, Folder, Device } from './types';
+import { Datacenter, Folder, Device, SortOption } from './types';
 import { datacentersApi, foldersApi, devicesApi } from './services/api';
 import { Navbar } from './components/Navbar';
 import { TreeDataNode } from './components/SidebarTree';
@@ -9,6 +9,13 @@ import { Dashboard } from './pages/Dashboard';
 import { InventoryView } from './pages/InventoryView';
 import { AuditLogs } from './pages/AuditLogs';
 import { UsersPage } from './pages/Users';
+import {
+  DEFAULT_SORT_PREFERENCES,
+  loadSortPreferences,
+  saveSortPreferences,
+  sortItems,
+  sortTreeNodes,
+} from './utils/sorting';
 
 import { CreateDatacenterModal } from './components/CreateDatacenterModal';
 import { CreateFolderModal } from './components/CreateFolderModal';
@@ -25,6 +32,13 @@ export default function App() {
 
   const [activeView, setActiveView] = useState<'dashboard' | 'inventory' | 'audit' | 'users'>('inventory');
   const [searchQuery, setSearchQuery] = useState('');
+
+  const [dcSort, setDcSort] = useState<SortOption>(() =>
+    loadSortPreferences(localStorage.getItem('username')).dcSort
+  );
+  const [childSort, setChildSort] = useState<SortOption>(() =>
+    loadSortPreferences(localStorage.getItem('username')).childSort
+  );
 
   const [datacenters, setDatacenters] = useState<Datacenter[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -57,8 +71,33 @@ export default function App() {
     return null;
   };
 
+  const handleDcSortChange = useCallback(
+    (nextSort: SortOption) => {
+      setDcSort(nextSort);
+      saveSortPreferences(username, { dcSort: nextSort, childSort });
+    },
+    [username, childSort]
+  );
+
+  const handleChildSortChange = useCallback(
+    (nextSort: SortOption) => {
+      setChildSort(nextSort);
+      saveSortPreferences(username, { dcSort, childSort: nextSort });
+    },
+    [username, dcSort]
+  );
+
+  const handleResetSort = useCallback(() => {
+    setDcSort(DEFAULT_SORT_PREFERENCES.dcSort);
+    setChildSort(DEFAULT_SORT_PREFERENCES.childSort);
+    saveSortPreferences(username, DEFAULT_SORT_PREFERENCES);
+  }, [username]);
+
   const handleLogout = useCallback((notice?: string) => {
-    localStorage.clear();
+    localStorage.removeItem('token');
+    localStorage.removeItem('username');
+    localStorage.removeItem('userId');
+    localStorage.removeItem('role');
     setToken(null);
     setUsername('');
     setRole('OPERATOR');
@@ -117,6 +156,7 @@ export default function App() {
                 numericId: d.id,
                 name: d.hostname,
                 datacenterId: dc.id,
+                createdAt: d.createdAt,
                 rawObject: d,
               }));
 
@@ -126,6 +166,7 @@ export default function App() {
                 numericId: f.id,
                 name: f.name,
                 datacenterId: dc.id,
+                createdAt: f.createdAt,
                 children: deviceNodes,
                 rawObject: f,
               };
@@ -139,6 +180,7 @@ export default function App() {
             name: dc.name,
             datacenterId: dc.id,
             description: dc.description,
+            createdAt: dc.createdAt,
             children: folderNodes,
             rawObject: dc,
           };
@@ -147,16 +189,6 @@ export default function App() {
 
       setFolders(allFetchedFolders);
       setTreeData(treeNodes);
-
-      if (treeNodes.length > 0) {
-        setSelectedNode((prev) => {
-          if (!prev) return treeNodes[0];
-          const found = findNodeById(treeNodes, prev.id);
-          return found || treeNodes[0];
-        });
-      } else {
-        setSelectedNode(null);
-      }
     } catch (err: any) {
       console.error('Failed to load inventory:', err);
       setInventoryError(err.message || 'Failed to load infrastructure inventory');
@@ -171,9 +203,19 @@ export default function App() {
     }
   }, [token, loadFullInventory]);
 
-  const filteredTreeData = useMemo(() => {
+  const sortedDatacenters = useMemo(
+    () => sortItems(datacenters, dcSort),
+    [datacenters, dcSort]
+  );
+
+  const sortedTreeData = useMemo(
+    () => sortTreeNodes(treeData, dcSort, childSort),
+    [treeData, dcSort, childSort]
+  );
+
+  const filteredAndSortedTreeData = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return treeData;
+    if (!q) return sortedTreeData;
 
     const filterNodes = (nodes: TreeDataNode[]): TreeDataNode[] => {
       const results: TreeDataNode[] = [];
@@ -199,14 +241,31 @@ export default function App() {
       return results;
     };
 
-    return filterNodes(treeData);
-  }, [treeData, searchQuery]);
+    return filterNodes(sortedTreeData);
+  }, [sortedTreeData, searchQuery]);
+
+  // Keep selectedNode synchronized with sorted/updated tree data
+  useEffect(() => {
+    if (sortedTreeData.length === 0) {
+      setSelectedNode(null);
+      return;
+    }
+    setSelectedNode((prev) => {
+      if (!prev) return sortedTreeData[0];
+      const found = findNodeById(sortedTreeData, prev.id);
+      return found || sortedTreeData[0];
+    });
+  }, [sortedTreeData]);
 
   const handleLoginSuccess = (newToken: string, newUsername: string, newUserId: number, newRole: string) => {
     localStorage.setItem('token', newToken);
     localStorage.setItem('username', newUsername);
     localStorage.setItem('userId', newUserId.toString());
     localStorage.setItem('role', newRole);
+
+    const prefs = loadSortPreferences(newUsername);
+    setDcSort(prefs.dcSort);
+    setChildSort(prefs.childSort);
 
     setSessionNotice('');
     setToken(newToken);
@@ -243,8 +302,8 @@ export default function App() {
       } else if (node.type === 'device') {
         await devicesApi.deleteDevice(node.numericId);
       }
-      loadFullInventory();
       setSelectedNode(null);
+      loadFullInventory();
     } catch (err: any) {
       alert(err.message || 'Failed to delete node');
     }
@@ -293,6 +352,7 @@ export default function App() {
 
       <div className="infravault-subnav">
         <button
+          type="button"
           className={`subnav-btn ${activeView === 'inventory' ? 'active' : ''}`}
           onClick={() => setActiveView('inventory')}
         >
@@ -300,6 +360,7 @@ export default function App() {
         </button>
 
         <button
+          type="button"
           className={`subnav-btn ${activeView === 'dashboard' ? 'active' : ''}`}
           onClick={() => setActiveView('dashboard')}
         >
@@ -308,6 +369,7 @@ export default function App() {
 
         {isAdmin && (
           <button
+            type="button"
             className={`subnav-btn ${activeView === 'audit' ? 'active' : ''}`}
             onClick={() => setActiveView('audit')}
           >
@@ -317,10 +379,11 @@ export default function App() {
 
         {isAdmin && (
           <button
+            type="button"
             className={`subnav-btn ${activeView === 'users' ? 'active' : ''}`}
             onClick={() => setActiveView('users')}
           >
-            Users & Access Control
+            Users &amp; Access Control
           </button>
         )}
       </div>
@@ -337,12 +400,12 @@ export default function App() {
       <main className="infravault-body">
         {activeView === 'dashboard' && (
           <Dashboard
-            datacenters={datacenters}
+            datacenters={sortedDatacenters}
             totalFolders={folders.length}
             totalDevices={totalDevices}
             isAdmin={isAdmin}
             onNavigateToDatacenter={(dcId) => {
-              const node = treeData.find((n) => n.numericId === dcId);
+              const node = sortedTreeData.find((n) => n.numericId === dcId);
               if (node) setSelectedNode(node);
               setActiveView('inventory');
             }}
@@ -351,11 +414,17 @@ export default function App() {
 
         {activeView === 'inventory' && (
           <InventoryView
-            treeData={filteredTreeData}
+            treeData={filteredAndSortedTreeData}
             selectedNode={selectedNode}
-            allDatacenters={datacenters}
+            allDatacenters={sortedDatacenters}
             allFolders={folders}
             userRole={role}
+            dcSort={dcSort}
+            childSort={childSort}
+            onDcSortChange={handleDcSortChange}
+            onChildSortChange={handleChildSortChange}
+            onResetSort={handleResetSort}
+            onRefreshInventory={loadFullInventory}
             onSelectNode={setSelectedNode}
             onAddFolder={(dcId) => {
               const dc = datacenters.find((d) => d.id === dcId);
@@ -411,18 +480,19 @@ export default function App() {
       {modalState.type === 'dcUsers' && modalState.targetDc && (
         <DatacenterUsersModal
           datacenter={modalState.targetDc}
-          allDatacenters={datacenters}
+          allDatacenters={sortedDatacenters}
           onClose={() => setModalState({ type: null })}
           onOpenCopyModal={() =>
             setModalState({ type: 'copyPerms', targetDc: modalState.targetDc })
           }
+          onNavigateToUsers={() => setActiveView('users')}
         />
       )}
 
       {modalState.type === 'copyPerms' && modalState.targetDc && (
         <CopyPermissionsModal
           targetDatacenter={modalState.targetDc}
-          allDatacenters={datacenters}
+          allDatacenters={sortedDatacenters}
           onClose={() => setModalState({ type: null })}
           onSuccess={loadFullInventory}
         />
